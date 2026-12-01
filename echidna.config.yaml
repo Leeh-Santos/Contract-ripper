@@ -1,0 +1,14 @@
+# Echidna config for detection-agent property runs.
+# Used by scripts/fuzz.sh. Tune testLimit up for a deeper (slower) search.
+
+testMode: property        # check echidna_* boolean properties (use "assertion" for assert-based)
+testLimit: 50000          # number of fuzz calls per run; raise to 500000 for a deep pass
+seqLen: 50                # max length of a call sequence
+shrinkLimit: 5000         # effort spent shrinking a failing sequence to a minimal repro
+corpusDir: echidna-corpus # saved corpus speeds up repeat runs (gitignored)
+coverage: true
+# Multiple senders so attacker-vs-victim sequences are reachable:
+sender: ["0x10000", "0x20000", "0x30000"]
+psender: "0x10000"
+# cryticArgs lets Echidna resolve forge remappings/libs:
+cryticArgs: ["--foundry-compile-all"]

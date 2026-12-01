@@ -22,6 +22,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FINDINGS = os.path.join(ROOT, "knowledge-base", "findings")
 INDEX = os.path.join(ROOT, "knowledge-base", ".index.json")
+VEC_INDEX = os.path.join(ROOT, "knowledge-base", ".vec_index.json")
 
 TOKEN = re.compile(r"[a-z0-9_]+")
 
@@ -99,8 +100,47 @@ def main():
     }
     with open(INDEX, "w", encoding="utf-8") as f:
         json.dump(index, f)
-    print("indexed %d chunks from %d findings -> %s" %
+    print("BM25 index: %d chunks from %d findings -> %s" %
           (N, len({d['file'] for d in docs}), os.path.relpath(INDEX, ROOT)))
+
+    # Optional vector index — built only if an embedding backend is available.
+    build_vector_index(docs)
+
+
+def build_vector_index(docs):
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import embeddings
+    except Exception as e:  # pragma: no cover
+        print("vector index: skipped (embeddings module error: %s)" % e)
+        return
+    name, embed = embeddings.get_backend()
+    if not name:
+        print("vector index: skipped (no embedding backend; search_kb falls back to BM25).")
+        print("              enable with: pip install sentence-transformers  (or set "
+              "VOYAGE_API_KEY / OPENAI_API_KEY)")
+        return
+    texts = [d["title"] + "\n" + d["class"] + "\n" + d["text"] for d in docs]
+    try:
+        vecs = []
+        B = 64
+        for i in range(0, len(texts), B):
+            vecs.extend(embed(texts[i:i + B]))
+    except Exception as e:
+        print("vector index: backend '%s' failed (%s); BM25 remains the default." % (name, e))
+        return
+    out = {
+        "version": 1,
+        "backend": name,
+        "dim": len(vecs[0]) if vecs else 0,
+        "docs": [{"doc_id": d["doc_id"], "title": d["title"], "class": d["class"],
+                  "severity": d["severity"], "ref": d["ref"], "text": d["text"],
+                  "vec": v} for d, v in zip(docs, vecs)],
+    }
+    with open(VEC_INDEX, "w", encoding="utf-8") as f:
+        json.dump(out, f)
+    print("vector index: %d vectors via '%s' (dim=%d) -> %s" %
+          (len(vecs), name, out["dim"], os.path.relpath(VEC_INDEX, ROOT)))
 
 
 if __name__ == "__main__":

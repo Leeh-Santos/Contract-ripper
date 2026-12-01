@@ -3,8 +3,14 @@ out/
 cache/
 broadcast/
 
-# Knowledge-base index is a build artifact (rebuild with scripts/ingest.py)
+# Knowledge-base indexes are build artifacts (rebuild with scripts/ingest.py)
 knowledge-base/.index.json
+knowledge-base/.vec_index.json
+
+# Fuzzing / analysis artifacts
+echidna-corpus/
+crytic-export/
+targets/**/cache/invariant/
 
 # Per-engagement target work (keep the dir, ignore heavy build output)
 targets/**/out/
