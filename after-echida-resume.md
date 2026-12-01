@@ -73,3 +73,16 @@ Bottom line
 └──────────────────┴──────────────────────────────────────────────────────────────────────────────────────────────────┴───────────────────────────────────────────────────────────────┘
 
 Neither is required; both are upgrade paths that matter more as you scale up targets and the knowledge base. Want me to actually install and test one of them now (Halmos is the quickest to add), or leave them dormant until you need them?
+
+
+
+asdasasdasd
+a
+d
+as
+da
+sd
+asd
+asdasdasdasdasdasdas
+da
+sdadadsdasdadd -------------------asdndwindo--- asd wnod a w ehonsnoe  a,sodpas dwenne[r[[rrwr]]]    adawedjwdkjansdkjash -  niumasndosaiuj w sadouih  aspoidj
