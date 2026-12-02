@@ -1,0 +1,161 @@
+# Agents — step-by-step sequence
+
+What happens, in order, from the moment a contract is dropped in until a proven finding
+comes out. Two agents run back to back: **detection** finds and ranks, **exploitation**
+proves. Ethereal is used as the running example.
+
+```
+ contract ─▶ ┌─────────── DETECTION ───────────┐ ─▶ candidates.json ─▶ ┌──── EXPLOITATION ────┐ ─▶ PoC + result
+             │ map · slither · fuzz · symbolic  │                       │ plan · build · run ·  │
+             │ · RAG · reason · rank            │                       │ iterate · confirm     │
+             └──────────────────────────────────┘                       └───────────────────────┘
+```
+
+---
+
+## Input
+
+You place the contract at `targets/<name>/src/<file>.sol` (for Ethereal:
+`targets/ethereal/src/ethereal.sol`) and start the detection-agent. Optionally you give
+it the protocol's intent in words ("NFTs backed by ETH or wstETH; users mint and redeem").
+
+---
+
+## AGENT 1 — detection-agent
+
+Goal: turn a raw contract into a **ranked list of concrete, exploitable candidates**
+(`candidates.json`). It does **not** write the final exploit.
+
+### Step 1 — Map the contract & state the invariants
+Reads the source and identifies:
+- **Entry points** — which functions an outsider can call (e.g. `mint`, `redeem`).
+- **Trust boundaries** — what's owner-only vs. open to any fresh wallet.
+- **Value flows** — where ETH/tokens move in and out.
+- **External calls** — oracles, tokens, other protocols.
+
+Then it writes down the protocol's **core invariants** — the rules that must *always*
+hold. Bugs are invariant violations, so naming them first is what makes the rest work.
+> *Ethereal:* "native ETH held ≥ ETH owed to outstanding ETH gems"; "the ETH and wstETH
+> backing pools never cross"; "`fees` is a single unit of account."
+
+### Step 2 — Static pass (Slither)
+Runs `slither` as a lead generator. Keeps detectors that map to real loss (reentrancy,
+arbitrary-send, unchecked calls, bad access control) and **discards the noise** (style,
+naming). These are hints, not findings yet.
+> *Ethereal:* Slither's reentrancy flags were kept as leads — then later discarded as
+> false positives (see Step 3).
+
+### Step 3 — Dynamic pass (fuzzing) — the strongest signal
+For each invariant from Step 1, the agent **writes a property** and lets a fuzzer attack
+it with millions of random call sequences:
+- **Foundry invariant tests** — a handler that calls the entry points with fuzzed args
+  from fuzzed actors, plus `invariant_*()` checks.
+- **Echidna** — `echidna_*` boolean properties.
+- Runs both via `bash scripts/fuzz.sh targets/<name>`.
+
+Outcomes:
+- A **broken** property = a near-proven bug. The fuzzer prints the failing call sequence
+  → that becomes the candidate's `evidence` and `repro_harness` (half the exploit, free).
+- A property that **survives** millions of runs = evidence the invariant holds → used to
+  *down-rank* static leads that contradict it (a Slither flag that survives fuzzing is
+  probably a false positive).
+> *Ethereal:* the solvency invariant was **broken automatically** — counterexample
+> `armWstFees → mintEth → withdrawFees` → 0.95 ETH < 1.0 ETH owed. The surviving
+> reentrancy behavior confirmed Slither's flags were false positives.
+
+### Step 4 — Symbolic pass (optional)
+`bash scripts/symbolic.sh <file>` runs Halmos / Mythril *if installed* — exhaustive math
+over input ranges, good for exact-value and overflow bugs fuzzing can't guess. Skips
+cleanly if not installed; never blocks the pipeline.
+
+### Step 5 — Retrieve (RAG)
+For each surviving lead, queries the knowledge base
+(`python3 scripts/search_kb.py "<bug shape>"`) to find similar **historical incidents**
+and match the bug to a known class ("this is the first-depositor inflation bug"). Vector
+search if configured, else BM25.
+
+### Step 6 — Reason & rank
+For every candidate, writes the **exact call sequence** a fresh unprivileged wallet uses
+to break an invariant. If it can't write the steps, it's a hunch and gets dropped.
+Candidates are ranked by (expected loss × confidence); anything the fuzzer/symbolic engine
+already broke goes to the **top** as `preproven: true`.
+
+### Step 7 — Emit `candidates.json`
+Writes `targets/<name>/candidates.json`: the invariants, a `tooling` block (which passes
+ran), and the ranked candidates (severity, confidence, mechanism, `attack_steps`,
+`needs_fork`, `repro_harness`, `source_refs`). Leaves the fuzzing harnesses in
+`targets/<name>/test/` for reuse.
+> *Ethereal output:* 4 candidates; **C1 (High)** = shared `fees` mixes ETH & wstETH units
+> → insolvency, at the top.
+
+**→ Handoff:** `candidates.json` is the input to Agent 2.
+
+---
+
+## AGENT 2 — exploitation-agent
+
+Goal: take **one** candidate and **prove it** with a runnable test that breaks the
+contract from a fresh unprivileged wallet. A passing test is the proof. One run = one bug.
+
+### Step 1 — Plan
+Reads the chosen candidate. Restates the invariant it will break and the exact attack
+sequence (reusing the fuzzer's counterexample if `repro_harness` is set). Decides the
+environment:
+- **`needs_fork = false`** → deploy a fresh local copy (+ mocks for external tokens).
+- **`needs_fork = true`** → fork mainnet at a chosen block (real oracle/tokens/liquidity).
+> *Ethereal C1:* pure accounting → local deploy + a 1:1 mock wstETH, no fork.
+
+### Step 2 — Scaffold
+Copies `templates/Exploit.t.sol` to `targets/<name>/test/<Cid>.t.sol`. Sets up fresh
+`attacker`/`victim` wallets (never a privileged account), and funds them realistically
+(`deal`, or a flash loan if the attack needs capital).
+
+### Step 3 — Write the attack + assert the invariant break
+Encodes the `attack_steps`, then writes the assertion that measures a **real loss** —
+attacker profit, or protocol insolvency. This assertion is the proof: it must be *false
+on the broken contract and true on a fixed one*.
+> *Ethereal C1:* assert `contract ETH balance < ETH owed`, and that the honest victim's
+> `redeem()` reverts.
+
+### Step 4 — Run
+`forge test --match-path targets/<name>/test/<Cid>.t.sol -vvvv` (the `-vvvv` gives a full
+execution trace on failure).
+
+### Step 5 — Read the failure & iterate
+Compile errors → fix interfaces. Reverts → read the trace: wrong block, missing approval,
+too little funding, wrong call order, an unmet precondition. Fix **one thing at a time**
+and re-run. The loop continues until:
+- **Confirmed** — the invariant assertion passes (the attack worked), or
+- **Give up** — after a bounded number of iterations, or once a precondition is proven
+  impossible → reported as a valuable negative result (`refuted` / `inconclusive`).
+> *Ethereal C1:* passed on the first iteration.
+
+### Step 6 — Record the result
+Writes `targets/<name>/results/<Cid>.json` (`status`, amounts, iterations, evidence) and
+leaves the runnable PoC in place so anyone can re-verify with one command.
+> *Ethereal C1:* `confirmed` — contract left with 0.9 ETH vs 1.0 ETH owed; victim redeem
+> reverts. Re-run: `forge test --match-path targets/ethereal/test/C1.t.sol -vvvv`.
+
+**→ Handoff:** the confirmed PoC + result feed the human-written audit report
+(`completed-audits/`).
+
+---
+
+## The whole sequence at a glance
+
+| # | Agent | Step | Produces |
+|---|-------|------|----------|
+| 1 | detection | Map + name invariants | the rules that must hold |
+| 2 | detection | Slither (static) | raw leads |
+| 3 | detection | **Fuzz** (Foundry + Echidna) | broken/surviving properties + counterexamples |
+| 4 | detection | Symbolic (optional) | precise-bug leads |
+| 5 | detection | RAG | matches to known incidents |
+| 6 | detection | Reason + rank | ordered candidates with attack steps |
+| 7 | detection | Emit | `candidates.json` |
+| 8 | exploitation | Plan + pick environment | fork vs local decision |
+| 9 | exploitation | Scaffold + write attack | a PoC test asserting the break |
+| 10 | exploitation | Run + iterate | PASS (confirmed) or give up (refuted) |
+| 11 | exploitation | Record | `results/<Cid>.json` + runnable PoC |
+
+**Everything runs in a sandbox** (local chain or a throwaway mainnet fork) — never against
+the live contract. The proof is produced without touching real funds.
