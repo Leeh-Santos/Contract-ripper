@@ -12,12 +12,36 @@ Cross-chain/bridge logic, account abstraction (ERC-4337), transient storage (EIP
 MEV and ordering assumptions
 
 
+
+
+
+
+
+
+
 MARKETING> 
 
 - Tool layering — Slither → fuzzing (Foundry invariant + Echidna) → optional symbolic → RAG. This is the modern stack.
 - PoC-gated findings — proving a bug on a fork/local sandbox before calling it real. This is exactly how good firms separate "theory" from "confirmed," and it's your strongest anti-hallucination control.
 - Self-grading vs DeFiHackLabs — a real eval harness; most teams don't have this.
 - Two-layer design (reasoning vs. growing data) — architecturally correct.
+
+
+
+
+to get better>
+
+1. The knowledge base is empty (biggest lever). Two seed findings. Professional detection quality comes almost entirely from the corpus — the instructions you started with say the 92% vs 34% gap "is entirely the domain tooling and knowledge base." Until you ingest real Solodit / Code4rena / Sherlock / rekt reports, detection is running on reasoning alone. This is the #1 thing to fix.
+
+2. No fuzzing-coverage gate (dangerous false-negative). A surviving invariant means nothing if the fuzzer never reached the vulnerable code. Pros check coverage before trusting a "clean" result. Right now a property that survives with 0% coverage looks identical to one genuinely proven safe. You should measure Foundry/Echidna coverage and treat "survived + low coverage" as inconclusive, not clean.
+
+3. No specification / threat-model intake. Professionals start from the team's docs and intended invariants — most criticals are protocol-specific business logic, not pattern bugs. Your detection-agent infers invariants; pros are given them. Adding a "spec intake" step (ingest docs + team-stated invariants + a threat model) would materially lift the find rate on the bugs that matter most.
+
+4. No triage / severity rigor. Candidates have severity + confidence, but no standardized impact × likelihood matrix (the Immunefi / C4 model everyone reports in), and no dedup. The original design's triage-agent ("later") is the missing piece.
+
+5. No fix-review loop or commit scoping. Real engagements pin a commit, then re-audit after fixes (re-run the PoCs against patched code — your kept Invariant_solvency.t.sol is exactly this, just not formalized). No scope file, no report-agent, no remediation tracking.
+
+6. Finding-labeling discipline. An unproven needs_fork candidate must never be presented as confirmed. You partly handle this (preproven), but it should be an enforced rule: proven PoC, or explicitly labeled "unproven — needs manual confirmation."
 
 
 

@@ -7,6 +7,10 @@ broadcast/
 knowledge-base/.index.json
 knowledge-base/.vec_index.json
 
+# DeFiHackLabs-derived corpus: regenerated from the pinned submodule by
+# scripts/ingest_defihacklabs.py (run by scripts/setup.sh). ~930 files, fully
+# reproducible, so not tracked. Delete this line to commit the corpus instead.
+
 # Fuzzing / analysis artifacts
 echidna-corpus/
 crytic-export/

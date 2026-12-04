@@ -19,6 +19,15 @@ You place the contract at `targets/<name>/src/<file>.sol` (for Ethereal:
 `targets/ethereal/src/ethereal.sol`) and start the detection-agent. Optionally you give
 it the protocol's intent in words ("NFTs backed by ETH or wstETH; users mint and redeem").
 
+> **One-time prerequisite — the knowledge base.** `bash scripts/setup.sh` pulls the
+> **DeFiHackLabs** submodule (~950 runnable PoCs of real on-chain exploits),
+> regenerates the historical-finding corpus from it (`scripts/ingest_defihacklabs.py`
+> → ~930 findings in `knowledge-base/findings/defihacklabs/`, each carrying the
+> incident's root cause, loss, chain and the rekt / PeckShield / BlockSec / Medium
+> post-mortem links), and builds the search index (`scripts/ingest.py`). This is the
+> **data layer** the RAG step (Step 5) retrieves from. Adding more incidents never
+> changes the agent — re-run the two ingest scripts and the agent sees them.
+
 ---
 
 ## AGENT 1 — detection-agent
@@ -71,8 +80,17 @@ cleanly if not installed; never blocks the pipeline.
 ### Step 5 — Retrieve (RAG)
 For each surviving lead, queries the knowledge base
 (`python3 scripts/search_kb.py "<bug shape>"`) to find similar **historical incidents**
-and match the bug to a known class ("this is the first-depositor inflation bug"). Vector
-search if configured, else BM25.
+and match the bug to a known class. The corpus is real: ~930 DeFiHackLabs incidents
+(e.g. a reflection-burn drain, a bridge signature replay, a spot-price manipulation)
+plus curated audit findings — each result comes back with its root cause, severity
+class, loss, and a link to the **runnable PoC** + the original post-mortem. A strong
+match does two things: it confirms the bug's *shape* ("this is the same
+privileged-burn-then-`sync()` pattern as CashCowCoin"), and it hands the
+exploitation-agent a worked precedent to copy from. Vector search if an embedding
+backend is configured, else BM25 (always available, stdlib only).
+> *Ethereal:* the cross-asset fee-unit confusion is an accounting-drift bug; RAG
+> surfaced related fee/accounting incidents as shape precedents, but the decisive
+> signal came from Step 3 (the fuzzer broke the solvency invariant on its own).
 
 ### Step 6 — Reason & rank
 For every candidate, writes the **exact call sequence** a fresh unprivileged wallet uses
@@ -108,7 +126,10 @@ environment:
 ### Step 2 — Scaffold
 Copies `templates/Exploit.t.sol` to `targets/<name>/test/<Cid>.t.sol`. Sets up fresh
 `attacker`/`victim` wallets (never a privileged account), and funds them realistically
-(`deal`, or a flash loan if the attack needs capital).
+(`deal`, or a flash loan if the attack needs capital). If the candidate carries a RAG
+match (Step 5), it opens that incident's **DeFiHackLabs PoC** under `lib/DeFiHackLabs/`
+as a worked precedent — the flash-loan setup, fork block and attack structure are often
+reusable almost verbatim.
 
 ### Step 3 — Write the attack + assert the invariant break
 Encodes the `attack_steps`, then writes the assertion that measures a **real loss** —
@@ -149,7 +170,7 @@ leaves the runnable PoC in place so anyone can re-verify with one command.
 | 2 | detection | Slither (static) | raw leads |
 | 3 | detection | **Fuzz** (Foundry + Echidna) | broken/surviving properties + counterexamples |
 | 4 | detection | Symbolic (optional) | precise-bug leads |
-| 5 | detection | RAG | matches to known incidents |
+| 5 | detection | RAG | matches to ~930 real DeFiHackLabs incidents + runnable PoCs |
 | 6 | detection | Reason + rank | ordered candidates with attack steps |
 | 7 | detection | Emit | `candidates.json` |
 | 8 | exploitation | Plan + pick environment | fork vs local decision |

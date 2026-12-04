@@ -61,17 +61,21 @@ def main():
     if not os.path.isdir(FINDINGS):
         print("no findings dir:", FINDINGS, file=sys.stderr)
         sys.exit(1)
-    for fn in sorted(os.listdir(FINDINGS)):
-        if not fn.endswith(".md") or fn.startswith("_"):
-            continue
-        path = os.path.join(FINDINGS, fn)
+    paths = []
+    for dp, _, fns in os.walk(FINDINGS):           # recurse: top-level + subcorpora
+        for fn in fns:
+            if not fn.endswith(".md") or fn.startswith("_"):
+                continue
+            paths.append(os.path.join(dp, fn))
+    for path in sorted(paths):
+        rel = os.path.relpath(path, FINDINGS).replace(os.sep, "/")  # e.g. defihacklabs/x
         with open(path, encoding="utf-8") as f:
             raw = f.read()
         meta, body = parse_frontmatter(raw)
         for i, ch in enumerate(chunk(body)):
             docs.append({
-                "doc_id": "kb://findings/" + fn[:-3],
-                "file": fn,
+                "doc_id": "kb://findings/" + rel[:-3],
+                "file": rel,
                 "chunk": i,
                 "title": meta.get("title", fn),
                 "class": meta.get("class", ""),
