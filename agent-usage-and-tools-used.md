@@ -33,12 +33,14 @@ decides.
 |------|---------|---------------------|
 | **1. Static** | **Slither** | Cheap leads (reentrancy, bad access control, unchecked calls…). Lots of noise — treated as hints, not findings. |
 | **2. Dynamic fuzzing** | **Foundry invariant tests** + **Echidna 2.2.6** | The agent *writes properties the protocol must never violate* and the fuzzer fires millions of random call sequences to break them. A broken property is near-proof + a counterexample. |
+| **2b. Coverage gate** | `coverage_gate.py` (**forge coverage** / LCOV) | Measures whether the fuzzer actually *reached* the target (per-function `FNDA` hit-counts + line/branch %). A surviving invariant over uncovered code is **inconclusive, not clean** — this stops the false "clean". |
 | **3. Symbolic** (optional) | **Halmos** / **Mythril** | Exhaustive over input *ranges* — overflow, assertion violations, reachability. Runs if installed; skips cleanly if not. |
 | **4. RAG** | `search_kb.py` (vector or BM25) | Matches the *shape* of the bug to historical incidents in the knowledge base. |
 
 Then the agent **reasons** over the call graph, writes the concrete attack steps, and
 ranks. **Triangulation is the point:** a Slither flag that *survives* fuzzing is likely a
-false positive; a fuzzer break with *no* static flag is still a real bug ranked high.
+false positive — *but only if the coverage gate is HIGH over that code*; a fuzzer break
+with *no* static flag is still a real bug ranked high.
 
 ### Why fuzzing is the strongest pass
 Instead of arguing a bug *could* exist, the agent encodes the protocol's rules as
@@ -53,22 +55,29 @@ candidate goes to the top with `preproven: true`.
 | Slither | `slither <path> --json -` | Static leads |
 | Foundry invariant fuzzer | `forge test` on `Invariant_*.t.sol` | Property-based dynamic search |
 | Echidna | `scripts/fuzz.sh` → `echidna … --config echidna.config.yaml` | Property fuzzing |
+| Coverage gate | `python3 scripts/coverage_gate.py targets/<name>` (`forge coverage`) | Did the fuzzer reach the code? HIGH/LOW/N/A verdict + zero-hit functions |
 | Halmos / Mythril | `scripts/symbolic.sh <file>` | Symbolic leads (optional) |
 | RAG search | `python3 scripts/search_kb.py "<query>"` | Retrieve similar past bugs |
 | Read / Grep / Glob / Bash / Write | — | Read source, run tools, emit `candidates.json` |
 | The model itself | — | Invariant design, call-graph reasoning, ranking |
 
 **Helper scripts:**
-- `scripts/fuzz.sh targets/<name>` — runs Foundry invariant tests + Echidna on the
-  harnesses under `targets/<name>/test/`, prints pass/fail. A FAIL = a found bug.
+- `scripts/fuzz.sh targets/<name>` — runs Foundry invariant tests + the coverage gate +
+  Echidna on the harnesses under `targets/<name>/test/`, prints pass/fail. A FAIL = a
+  found bug.
+- `scripts/coverage_gate.py targets/<name> [--json]` — `forge coverage`s the invariant
+  harnesses, parses LCOV, and prints a HIGH/LOW/N/A verdict with per-function reach so a
+  surviving invariant can't be mistaken for "clean" when the fuzzer never ran the code.
 - `scripts/symbolic.sh <file.sol> [Contract]` — runs Halmos then Mythril if installed;
   prints "skipped (not installed)" otherwise. Never blocks the pipeline.
 - Harness templates: `templates/Invariant.t.sol`, `templates/EchidnaProperties.sol`,
   `echidna.config.yaml`.
 
 **Output:** `targets/<name>/candidates.json` — ranked, with a `tooling` block recording
-which passes ran, and `preproven` + `evidence` + `repro_harness` on anything the fuzzer
-or symbolic engine already broke.
+which passes ran (including the `coverage` verdict), `preproven` + `evidence` +
+`repro_harness` on anything the fuzzer or symbolic engine already broke, and
+`status: inconclusive` on any candidate resting on a survivor the coverage gate couldn't
+vouch for.
 
 ---
 

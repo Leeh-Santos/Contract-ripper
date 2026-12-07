@@ -48,13 +48,29 @@ to get better>
 Nice-to-have (match top-tier, but costlier)
 
 - Economic/oracle/MEV fork simulation for DeFi — logic fuzzing doesn't catch flash-loan+oracle attacks that need realistic liquidity.
-- Formal verification tier (Certora/hevm) for critical protocols — proving properties, not just finding counterexamples. Expensive; reserved for high-value code.
 - Ensemble detection — competitive audits get many independent eyes; multiple detection passes (or specialized access-control / arithmetic / oracle detectors) raise recall.
 
-Bottom line
 
-It doesn't need an architecture change — it needs depth in four places, in order:
-1. Populate the knowledge base (ingest real reports).
-2. Add coverage gating to the fuzzing pass.
+
+- Formal verification tier (Certora/hevm) for critical protocols — proving properties, not just finding counterexamples. Expensive; reserved for high-value code. ---NOT THIS
+
+
+
+
+Bottom line ----- TODO 
+
+1. Populate the knowledge base (ingest real reports). --------OK
+2. Add coverage gating to the fuzzing pass.--------OK
 3. Add a spec/threat-model intake step.
 4. Add triage + a fix-review loop (the triage-agent / report-agent the original design deferred).
+
+
+
+
+
+AGENTS BUILD, IF NECESSARY> 
+
+
+1. triage-agent — dedup candidates, assign impact×likelihood severity. Different objective from detection. Worth it as volume grows.
+2. report-agent — turn confirmed results into the client report. Different objective again.
+3. ensemble detection — 2–3 detectors with different lenses (access-control / arithmetic / oracle), merged. This is the one that genuinely lifts recall (like multiple auditors in a Code4rena contest), at linear token cost. Pay-for-quality on high-value targets only.

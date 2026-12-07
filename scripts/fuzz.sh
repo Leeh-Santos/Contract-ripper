@@ -24,6 +24,16 @@ else
   echo "   no Invariant_*.t.sol harness yet — write one from templates/Invariant.t.sol"
 fi
 
+# ---- 1b. Coverage gate (did the fuzzer actually REACH the target?) ----
+echo
+echo ">> Coverage gate (forge coverage)"
+echo "   A surviving invariant is only trustworthy over code the fuzzer executed."
+if ls "$TESTDIR"/Invariant_*.t.sol >/dev/null 2>&1; then
+  python3 scripts/coverage_gate.py "$TARGET" || true
+else
+  echo "   no Invariant_*.t.sol harness — nothing to measure."
+fi
+
 # ---- 2. Echidna property contracts ----
 echo
 echo ">> Echidna property fuzzing"

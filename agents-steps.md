@@ -65,12 +65,29 @@ it with millions of random call sequences:
 Outcomes:
 - A **broken** property = a near-proven bug. The fuzzer prints the failing call sequence
   → that becomes the candidate's `evidence` and `repro_harness` (half the exploit, free).
-- A property that **survives** millions of runs = evidence the invariant holds → used to
-  *down-rank* static leads that contradict it (a Slither flag that survives fuzzing is
-  probably a false positive).
+- A property that **survives** millions of runs is only *provisionally* clean — it must
+  pass the coverage gate below before it counts as evidence of absence.
 > *Ethereal:* the solvency invariant was **broken automatically** — counterexample
 > `armWstFees → mintEth → withdrawFees` → 0.95 ETH < 1.0 ETH owed. The surviving
 > reentrancy behavior confirmed Slither's flags were false positives.
+
+### Step 3b — Coverage gate (did the fuzzer actually reach the code?)
+A surviving invariant means **nothing** if the fuzzer never executed the function it
+guards — a handler whose calls silently revert produces green runs over 0% coverage.
+So `fuzz.sh` runs `scripts/coverage_gate.py`, which `forge coverage`s the harness, parses
+the LCOV tracefile, and reports per-function reach (the `FNDA` hit-count: `FNDA:0` = never
+executed) plus overall line/branch coverage for the target, then prints a **VERDICT**:
+- **HIGH** (coverage ≥ threshold, relevant functions hit) → a surviving invariant is real
+  evidence of absence. *Only now* may it down-rank a contradicting Slither lead.
+- **LOW**, or any relevant entry point at `FNDA:0` → the fuzzer under-reached. The "pass"
+  is **`inconclusive`, not clean**: keep the lead alive, fix the handler (silent reverts,
+  too-tight args, missing `receive`/`onERC721Received`), re-run, and re-check the gate.
+- **N/A** → a harness test failed (an invariant broke = a finding already), so there is
+  nothing to gate.
+
+The gate result is recorded in the `tooling.coverage` block and on each candidate, so a
+reader can see exactly what was exercised. **The target is never called clean on survival
+alone — only under a HIGH gate.**
 
 ### Step 4 — Symbolic pass (optional)
 `bash scripts/symbolic.sh <file>` runs Halmos / Mythril *if installed* — exhaustive math
@@ -169,6 +186,7 @@ leaves the runnable PoC in place so anyone can re-verify with one command.
 | 1 | detection | Map + name invariants | the rules that must hold |
 | 2 | detection | Slither (static) | raw leads |
 | 3 | detection | **Fuzz** (Foundry + Echidna) | broken/surviving properties + counterexamples |
+| 3b | detection | **Coverage gate** (forge coverage) | HIGH → trust survivors; LOW / `FNDA:0` → inconclusive |
 | 4 | detection | Symbolic (optional) | precise-bug leads |
 | 5 | detection | RAG | matches to ~930 real DeFiHackLabs incidents + runnable PoCs |
 | 6 | detection | Reason + rank | ordered candidates with attack steps |

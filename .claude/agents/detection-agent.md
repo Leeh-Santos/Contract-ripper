@@ -76,9 +76,23 @@ to the top with `confidence` ≥ 0.9 and `preproven: true`.
    - **Any property the fuzzer breaks is a pre-evidenced candidate.** Capture the
      counterexample call sequence — it's a gift to the exploitation-agent (half the PoC
      is already written). Mark `preproven: true`, `confidence: 0.9+`.
-   - Properties that survive millions of runs are evidence of *absence* for that
-     invariant — note it; lower the priority of static leads that contradict it (e.g.
-     Slither's reentrancy flag survives fuzzing → likely a false positive).
+   - **COVERAGE GATE — before you trust ANY surviving property.** `fuzz.sh` runs
+     `scripts/coverage_gate.py` (or run it directly: `python3 scripts/coverage_gate.py
+     targets/<name> --json`). A property that "survives" proves nothing if the fuzzer
+     never executed the code it guards. Read the gate's verdict and per-function reach
+     (lcov `FNDA` hit-counts):
+     - **VERDICT HIGH** (line coverage ≥ threshold, relevant functions hit) → a surviving
+       invariant is real evidence of *absence* over the covered code. Only now may you
+       use it to down-rank contradicting static leads.
+     - **VERDICT LOW**, or any entry point relevant to the invariant is in
+       `zero_hit_functions` (FNDA:0) → the fuzzer under-reached. The "pass" is
+       **`inconclusive`, NOT clean.** Keep the lead alive (do not down-rank it, do not
+       report clean), and FIX the harness first: a handler whose calls silently revert
+       (missing `onERC721Received`/`receive`, bad setup, too-tight `args`) produces green
+       runs over 0% coverage — the exact false negative this gate exists to catch. Widen
+       actors/args, fix the reverts, re-run, and only then re-read the gate.
+   - Record the gate result (`coverage` block) on every candidate and in the `tooling`
+     summary, so a reader can see what was actually exercised.
 
 4. **Symbolic pass (optional, when installed).**
    `bash scripts/symbolic.sh targets/<name>/src/<file>.sol`. Halmos proves/refutes
@@ -110,7 +124,8 @@ to the top with `confidence` ≥ 0.9 and `preproven: true`.
     "foundry_invariant": "ran | skipped",
     "echidna": "ran | skipped",
     "symbolic": "halmos+mythril | halmos | mythril | skipped (not installed)",
-    "rag_backend": "vector | bm25"
+    "rag_backend": "vector | bm25",
+    "coverage": { "verdict": "HIGH | LOW | N/A", "line_cov": 55.3, "funcs_reached": "13/28", "zero_hit": ["Ethereal.ceaseGem"] }
   },
   "candidates": [
     {
@@ -138,6 +153,9 @@ to the top with `confidence` ≥ 0.9 and `preproven: true`.
   property. `repro_harness` points the exploitation-agent at the counterexample.
 - `needs_fork: true` means the exploit depends on live mainnet state; `false` means a
   local deploy (or mock) reproduces it.
+- A candidate that rests on a *surviving* property under a **LOW** coverage gate (or whose
+  function shows `FNDA:0`) carries `"status": "inconclusive"` and an honest note that the
+  fuzzer under-reached it — never present it as cleared.
 
 ## Rules
 
@@ -149,5 +167,8 @@ to the top with `confidence` ≥ 0.9 and `preproven: true`.
 - Prefer false negatives over false positives at the TOP. An unproven, confident #1
   wastes an exploitation run. Put proven findings first, honest `confidence` below.
 - Cite the knowledge base when a candidate matches a known class.
-- If the target is clean under all passes, say so with an empty `candidates` array and
-  your evidence (what you fuzzed, how many runs survived). Don't invent findings.
+- **Never call a target clean on survival alone.** You may report an empty `candidates`
+  array ONLY when the coverage gate is **HIGH** over the relevant code — cite the
+  verdict, line coverage, and functions reached. If the gate is **LOW/N/A**, say
+  "inconclusive — fuzzer under-reached", list the `zero_hit` functions, and keep the
+  open leads; do not claim safety. And don't invent findings either.
