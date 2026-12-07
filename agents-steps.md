@@ -16,8 +16,13 @@ proves. Ethereal is used as the running example.
 ## Input
 
 You place the contract at `targets/<name>/src/<file>.sol` (for Ethereal:
-`targets/ethereal/src/ethereal.sol`) and start the detection-agent. Optionally you give
-it the protocol's intent in words ("NFTs backed by ETH or wstETH; users mint and redeem").
+`targets/ethereal/src/ethereal.sol`) and start the detection-agent. **Strongly
+recommended:** also drop a `targets/<name>/SPEC.md` (copy `templates/SPEC.md`) with the
+team's own stated invariants, roles/trust assumptions and threat model — this is the
+single biggest lever on find rate, because most criticals are protocol-specific
+business-logic bugs that no pattern tool catches. Without it the agent *infers* the rules
+from the code (weaker); with it the agent is handed the rules the protocol was *supposed*
+to guarantee. (A sentence of intent in the prompt still helps if you have no SPEC.md.)
 
 > **One-time prerequisite — the knowledge base.** `bash scripts/setup.sh` pulls the
 > **DeFiHackLabs** submodule (~950 runnable PoCs of real on-chain exploits),
@@ -35,6 +40,21 @@ it the protocol's intent in words ("NFTs backed by ETH or wstETH; users mint and
 Goal: turn a raw contract into a **ranked list of concrete, exploitable candidates**
 (`candidates.json`). It does **not** write the final exploit.
 
+### Step 0 — Spec intake (if `SPEC.md` is present)
+Before touching the code, the agent reads `targets/<name>/SPEC.md` and lifts out:
+- the team's **stated invariants** — tagged `provenance: stated` (high trust),
+- **roles & trust assumptions** — who is privileged and assumed honest,
+- the **threat model** — what must never happen, and to whom,
+- **dependency assumptions** — e.g. "wstETH is 1:1, non-rebasing in our accounting".
+
+It then reads the code **looking for spec-vs-code divergence**: anything the code does
+that contradicts a stated invariant or assumption becomes a candidate on its own — this
+is where most *business-logic* criticals hide. If there's no `SPEC.md`, the agent says so
+and relies on inferred invariants only (Step 1).
+> *Ethereal:* the SPEC states "ETH and wstETH backing pools never cross" and "`fees` is a
+> single unit of account" — exactly the rules C1 violates. Handed those, the fuzzer is
+> aimed straight at the bug instead of having to guess it.
+
 ### Step 1 — Map the contract & state the invariants
 Reads the source and identifies:
 - **Entry points** — which functions an outsider can call (e.g. `mint`, `redeem`).
@@ -43,7 +63,9 @@ Reads the source and identifies:
 - **External calls** — oracles, tokens, other protocols.
 
 Then it writes down the protocol's **core invariants** — the rules that must *always*
-hold. Bugs are invariant violations, so naming them first is what makes the rest work.
+hold. Any invariant derived *here* (not from the spec) is tagged `provenance: inferred`
+and carries less confidence than a `stated` one; the two lists are merged and deduped.
+Bugs are invariant violations, so naming them first is what makes the rest work.
 > *Ethereal:* "native ETH held ≥ ETH owed to outstanding ETH gems"; "the ETH and wstETH
 > backing pools never cross"; "`fees` is a single unit of account."
 
@@ -183,7 +205,8 @@ leaves the runnable PoC in place so anyone can re-verify with one command.
 
 | # | Agent | Step | Produces |
 |---|-------|------|----------|
-| 1 | detection | Map + name invariants | the rules that must hold |
+| 0 | detection | **Spec intake** (`SPEC.md`) | stated invariants + threat model + spec-vs-code divergences |
+| 1 | detection | Map + name invariants | the rules that must hold (`stated` + `inferred`) |
 | 2 | detection | Slither (static) | raw leads |
 | 3 | detection | **Fuzz** (Foundry + Echidna) | broken/surviving properties + counterexamples |
 | 3b | detection | **Coverage gate** (forge coverage) | HIGH → trust survivors; LOW / `FNDA:0` → inconclusive |

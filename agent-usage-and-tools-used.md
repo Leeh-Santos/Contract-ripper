@@ -11,12 +11,16 @@ flows between them. Reflects what is **actually built and verified** today.
 **exploitation-agent** takes one and proves it with a runnable test.
 
 ```
-contract ─▶  DETECTION  ─▶  candidates.json  ─▶  EXPLOITATION  ─▶  PoC test + result
-          static + fuzz + symbolic + RAG         (prove one)        (PASS = confirmed)
+SPEC.md ─▶  DETECTION  ─▶  candidates.json  ─▶  EXPLOITATION  ─▶  PoC test + result
+contract   spec + static + fuzz + symbolic + RAG   (prove one)      (PASS = confirmed)
              ↓ triangulate ↓
           a bug the FUZZER or SYMBOLIC engine already broke
           is promoted to the top, "pre-proven", with a counterexample attached
 ```
+
+The optional **`SPEC.md`** (team's stated invariants + roles + threat model) is read
+first: stated invariants are fuzzed first and trusted more than ones the agent infers
+from code, and any code-vs-spec divergence becomes a candidate on its own.
 
 ---
 
@@ -31,6 +35,7 @@ decides.
 
 | Pass | Tool(s) | What it contributes |
 |------|---------|---------------------|
+| **0. Spec intake** | `targets/<name>/SPEC.md` (the model reads it) | The team's **stated invariants**, roles/trust and threat model. Stated invariants are fuzzed first and trusted over inferred ones; code that contradicts the spec is a candidate by itself. Optional but the highest-leverage input. |
 | **1. Static** | **Slither** | Cheap leads (reentrancy, bad access control, unchecked calls…). Lots of noise — treated as hints, not findings. |
 | **2. Dynamic fuzzing** | **Foundry invariant tests** + **Echidna 2.2.6** | The agent *writes properties the protocol must never violate* and the fuzzer fires millions of random call sequences to break them. A broken property is near-proof + a counterexample. |
 | **2b. Coverage gate** | `coverage_gate.py` (**forge coverage** / LCOV) | Measures whether the fuzzer actually *reached* the target (per-function `FNDA` hit-counts + line/branch %). A surviving invariant over uncovered code is **inconclusive, not clean** — this stops the false "clean". |
@@ -73,11 +78,12 @@ candidate goes to the top with `preproven: true`.
 - Harness templates: `templates/Invariant.t.sol`, `templates/EchidnaProperties.sol`,
   `echidna.config.yaml`.
 
-**Output:** `targets/<name>/candidates.json` — ranked, with a `tooling` block recording
+**Output:** `targets/<name>/candidates.json` — ranked, with a `spec` field (SPEC.md |
+absent), an `invariants` list tagged `stated`/`inferred`, a `tooling` block recording
 which passes ran (including the `coverage` verdict), `preproven` + `evidence` +
-`repro_harness` on anything the fuzzer or symbolic engine already broke, and
-`status: inconclusive` on any candidate resting on a survivor the coverage gate couldn't
-vouch for.
+`repro_harness` on anything the fuzzer or symbolic engine already broke,
+`invariant_provenance` per candidate, and `status: inconclusive` on any candidate resting
+on a survivor the coverage gate couldn't vouch for.
 
 ---
 

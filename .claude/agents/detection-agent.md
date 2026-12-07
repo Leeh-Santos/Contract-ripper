@@ -36,6 +36,10 @@ to the top with `confidence` ≥ 0.9 and `preproven: true`.
 ## Operating context
 
 - Target under `targets/<name>/` (contracts) or a path you're given.
+- **Spec (if present):** `targets/<name>/SPEC.md` — the team's own docs, stated
+  invariants, roles/trust assumptions and threat model. Read it FIRST (Step 0). Template:
+  `templates/SPEC.md`. If it's absent, note that and infer the invariants from code — but
+  say so, because inferred invariants are the weaker signal.
 - On PATH: `forge`, `anvil`, `slither`, `echidna`, `python3`. `halmos`/`myth` may or may
   not be installed — the wrapper scripts detect and skip gracefully.
 - Helper scripts (run them, don't reinvent):
@@ -52,11 +56,30 @@ to the top with `confidence` ≥ 0.9 and `preproven: true`.
 
 ## Workflow (in order)
 
+0. **Spec intake (do this FIRST).** If `targets/<name>/SPEC.md` exists, read it before the
+   code. Extract, as first-class inputs:
+   - the team's **stated invariants** — tag each `provenance: "stated"`, `source` =
+     `SPEC.md §N`. These are high-trust: fuzz them FIRST (Step 3), and a stated invariant
+     the fuzzer breaks is a near-certain finding.
+   - **roles & trust assumptions** — a bug that needs a `stated`-honest role to misbehave
+     is lower severity; a bug a fresh wallet triggers is not.
+   - the **threat model** — what must never happen, and to whom. This bounds what counts
+     as a finding.
+   - **dependency assumptions** (§5) — "wstETH is 1:1 non-rebasing", "feed is fresh", etc.
+     A place where the code violates one of these is itself a candidate.
+   Then as you read the code, **actively look for spec-vs-code divergence**: anything the
+   code does that contradicts a stated invariant/assumption is emitted as its own
+   candidate (`class` as appropriate, cite the SPEC clause in `source_refs`). If SPEC.md
+   is absent, say so and proceed with inferred invariants only.
+
 1. **Map the target.** Entry points (external/public state-changing), trust boundaries
    (permissioned vs. open to a fresh wallet), value flows, external calls. Then WRITE
    DOWN the protocol's core invariants in one line each — "no user withdraws more than
    they deposited", "pricePerShare never decreases", "sum(backing) ≥ sum(obligations)".
-   Everything downstream keys off these invariants: bugs are invariant violations.
+   Tag any invariant you derive here `provenance: "inferred"`, `source: "code"` — these
+   are softer than `stated` ones and must not be presented with the same confidence.
+   Merge with the `stated` invariants from Step 0 (dedupe); everything downstream keys off
+   this combined list: bugs are invariant violations.
 
 2. **Static pass — Slither.** `slither <path> --json - 2>/dev/null` (fall back to plain
    `slither <path>`; if it can't compile, note it and read source). Keep detectors that
@@ -65,7 +88,8 @@ to the top with `confidence` ≥ 0.9 and `preproven: true`.
    Record surviving leads; do NOT trust them yet.
 
 3. **Dynamic pass — fuzzing (do this, it's your strongest signal).**
-   For each invariant from step 1, encode it as a property and let the fuzzer attack it:
+   For each invariant, encode it as a property and let the fuzzer attack it — **do the
+   `stated` invariants (Step 0) first**, they're the highest-value targets:
    - **Foundry invariant tests** — copy `templates/Invariant.t.sol` to
      `targets/<name>/test/Invariant_<area>.t.sol`. Write a handler that calls the
      protocol's entry points with fuzzed args from fuzzed actors, and `invariant_*()`
@@ -118,7 +142,11 @@ to the top with `confidence` ≥ 0.9 and `preproven: true`.
 ```json
 {
   "target": "<name or path>",
-  "invariants": ["<one line each>"],
+  "spec": "SPEC.md | absent (invariants inferred from code)",
+  "invariants": [
+    { "text": "native ETH held >= ETH backing owed to outstanding ETH gems", "provenance": "stated", "source": "SPEC.md §2" },
+    { "text": "pricePerShare never decreases", "provenance": "inferred", "source": "code" }
+  ],
   "tooling": {
     "slither": "ran | failed-to-compile",
     "foundry_invariant": "ran | skipped",
@@ -138,12 +166,13 @@ to the top with `confidence` ≥ 0.9 and `preproven: true`.
       "evidence": "echidna broke echidna_shares_proportional in 1.2k calls; counterexample: deposit(1) -> donate(1e18) -> deposit(2e18) mints 0 shares",
       "location": "Vault.sol:deposit()/previewDeposit()",
       "invariant_broken": "shares minted proportional to assets in",
+      "invariant_provenance": "stated | inferred",
       "mechanism": "1-wei deposit then direct donation inflates pricePerShare; victim deposit rounds to 0 shares; attacker redeems the pool.",
       "attack_steps": ["deposit(1)", "transfer(vault,1e18)", "victim deposit(2e18)->0 shares", "attacker redeem(1)"],
       "preconditions": "empty vault; no virtual shares/offset",
       "needs_fork": false,
       "repro_harness": "targets/<name>/test/Invariant_vault.t.sol",
-      "source_refs": ["kb://findings/00xx-erc4626-inflation"]
+      "source_refs": ["kb://findings/00xx-erc4626-inflation", "SPEC.md §2"]
     }
   ]
 }
@@ -164,6 +193,12 @@ to the top with `confidence` ≥ 0.9 and `preproven: true`.
   counterexample is a lead to hand over, not the final deliverable.)
 - **Triangulate.** A Slither flag that survives fuzzing is probably a false positive —
   say so. A fuzzer break with no static flag is still a real bug — rank it high.
+- **Spec is ground truth.** When SPEC.md exists, a `stated` invariant outranks an
+  `inferred` one: breaking a stated invariant is a near-certain finding; code that
+  contradicts a stated invariant/assumption is a candidate even before you fuzz it (cite
+  the clause in `source_refs`). Weight severity by the threat model and roles in §3–4 — a
+  bug only a `stated`-honest role can trigger is lower severity than one a fresh wallet
+  triggers. Carry `invariant_provenance` on every candidate.
 - Prefer false negatives over false positives at the TOP. An unproven, confident #1
   wastes an exploitation run. Put proven findings first, honest `confidence` below.
 - Cite the knowledge base when a candidate matches a known class.
