@@ -49,10 +49,15 @@ to the top with `confidence` ≥ 0.9 and `preproven: true`.
     whatever harnesses exist under `targets/<name>/test/` and prints a pass/fail summary.
   - `bash scripts/symbolic.sh targets/<name>/src/<file>.sol` — runs Halmos then Mythril
     if present; prints a clear "skipped (not installed)" otherwise.
+  - `bash scripts/fuzz_fork.sh targets/<name> --chain <name> --rpc <url> [--block <n>]` —
+    runs the fork-economic fuzzer (Step 3c). Needs an ARCHIVE RPC; exits with guidance if
+    none is set. Chain + RPC are selectable.
 - Taxonomy / checklist: `knowledge-base/taxonomy/vuln-classes.md` (read once per run).
 - Templates to copy when writing harnesses:
   - `templates/Invariant.t.sol` — Foundry invariant test (handler + `invariant_*`).
   - `templates/EchidnaProperties.sol` + `echidna.config.yaml` — Echidna property contract.
+  - `templates/ForkEconomic.t.sol` + `templates/ForkAddresses.sol` — fork-economic
+    fuzzing harness (flash-loan + oracle-skew actions, economic invariants).
 
 ## Workflow (in order)
 
@@ -117,6 +122,19 @@ to the top with `confidence` ≥ 0.9 and `preproven: true`.
        actors/args, fix the reverts, re-run, and only then re-read the gate.
    - Record the gate result (`coverage` block) on every candidate and in the `tooling`
      summary, so a reader can see what was actually exercised.
+   - **FORK-ECONOMIC PASS (Step 3c) — for DeFi targets, when an archive RPC is available.**
+     Local fuzzing with mocks CANNOT find flash-loan + oracle attacks: no real liquidity,
+     no borrowable capital, no manipulable price. If the protocol prices off an AMM/oracle
+     or holds pooled value, copy `templates/ForkEconomic.t.sol` + `templates/ForkAddresses.sol`
+     to `targets/<name>/test/`, fill the 4 TODOs (TARGET address, PROFIT_TOKEN,
+     `_attackBody`, `obligations`), and run
+     `bash scripts/fuzz_fork.sh targets/<name> --chain <name> --rpc <url> [--block <n>]`.
+     The fuzzer gets a **flash loan** (real pool liquidity) and a **swap-to-skew** action
+     against real pools, and asserts economic invariants: **no single-tx attacker profit**
+     and **reserves ≥ obligations**. A break = a pre-evidenced flash-loan/oracle candidate
+     (capture the sequence; `needs_fork: true`). If no RPC is set, the script says so —
+     note "fork-economic pass: skipped (no RPC)"; do NOT claim the economic surface is
+     clean, because logic fuzzing never searched it.
 
 4. **Symbolic pass (optional, when installed).**
    `bash scripts/symbolic.sh targets/<name>/src/<file>.sol`. Halmos proves/refutes
@@ -153,7 +171,8 @@ to the top with `confidence` ≥ 0.9 and `preproven: true`.
     "echidna": "ran | skipped",
     "symbolic": "halmos+mythril | halmos | mythril | skipped (not installed)",
     "rag_backend": "vector | bm25",
-    "coverage": { "verdict": "HIGH | LOW | N/A", "line_cov": 55.3, "funcs_reached": "13/28", "zero_hit": ["Ethereal.ceaseGem"] }
+    "coverage": { "verdict": "HIGH | LOW | N/A", "line_cov": 55.3, "funcs_reached": "13/28", "zero_hit": ["Ethereal.ceaseGem"] },
+    "fork_economic": "ran (chain=ethereum, block=18900000) | skipped (no RPC) | n/a (not DeFi)"
   },
   "candidates": [
     {

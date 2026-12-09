@@ -12,7 +12,7 @@ flows between them. Reflects what is **actually built and verified** today.
 
 ```
 SPEC.md ─▶  DETECTION  ─▶  candidates.json  ─▶  EXPLOITATION  ─▶  PoC test + result
-contract   spec + static + fuzz + symbolic + RAG   (prove one)      (PASS = confirmed)
+contract   spec + static + fuzz(+fork) + symbolic + RAG   (prove one)  (PASS = confirmed)
              ↓ triangulate ↓
           a bug the FUZZER or SYMBOLIC engine already broke
           is promoted to the top, "pre-proven", with a counterexample attached
@@ -39,6 +39,7 @@ decides.
 | **1. Static** | **Slither** | Cheap leads (reentrancy, bad access control, unchecked calls…). Lots of noise — treated as hints, not findings. |
 | **2. Dynamic fuzzing** | **Foundry invariant tests** + **Echidna 2.2.6** | The agent *writes properties the protocol must never violate* and the fuzzer fires millions of random call sequences to break them. A broken property is near-proof + a counterexample. |
 | **2b. Coverage gate** | `coverage_gate.py` (**forge coverage** / LCOV) | Measures whether the fuzzer actually *reached* the target (per-function `FNDA` hit-counts + line/branch %). A surviving invariant over uncovered code is **inconclusive, not clean** — this stops the false "clean". |
+| **2c. Fork-economic** (DeFi, needs RPC) | `fuzz_fork.sh` → `ForkEconomic.t.sol` on a **mainnet fork** | Fuzzes with REAL liquidity: a **flash loan** (Balancer) and a **swap-to-skew** against real pools are fuzzable actions, asserting *no single-tx attacker profit* and *reserves ≥ obligations*. Turns flash-loan/oracle attacks from reasoned-about into **searched-for**. No RPC → skipped (not "clean"). |
 | **3. Symbolic** (optional) | **Halmos** / **Mythril** | Exhaustive over input *ranges* — overflow, assertion violations, reachability. Runs if installed; skips cleanly if not. |
 | **4. RAG** | `search_kb.py` (vector or BM25) | Matches the *shape* of the bug to historical incidents in the knowledge base. |
 
@@ -61,6 +62,7 @@ candidate goes to the top with `preproven: true`.
 | Foundry invariant fuzzer | `forge test` on `Invariant_*.t.sol` | Property-based dynamic search |
 | Echidna | `scripts/fuzz.sh` → `echidna … --config echidna.config.yaml` | Property fuzzing |
 | Coverage gate | `python3 scripts/coverage_gate.py targets/<name>` (`forge coverage`) | Did the fuzzer reach the code? HIGH/LOW/N/A verdict + zero-hit functions |
+| Fork-economic fuzzer | `bash scripts/fuzz_fork.sh targets/<name> --chain <c> --rpc <url>` | Invariant fuzzing on a mainnet fork: flash-loan + oracle-skew actions, economic invariants (DeFi) |
 | Halmos / Mythril | `scripts/symbolic.sh <file>` | Symbolic leads (optional) |
 | RAG search | `python3 scripts/search_kb.py "<query>"` | Retrieve similar past bugs |
 | Read / Grep / Glob / Bash / Write | — | Read source, run tools, emit `candidates.json` |
@@ -73,10 +75,14 @@ candidate goes to the top with `preproven: true`.
 - `scripts/coverage_gate.py targets/<name> [--json]` — `forge coverage`s the invariant
   harnesses, parses LCOV, and prints a HIGH/LOW/N/A verdict with per-function reach so a
   surviving invariant can't be mistaken for "clean" when the fuzzer never ran the code.
+- `scripts/fuzz_fork.sh targets/<name> --chain <c> [--rpc <url>] [--block <n>]` — runs the
+  fork-economic fuzzer against `ForkEconomic*.t.sol` on a mainnet fork; chain + RPC are
+  selectable (falls back to `$ETH_RPC_URL` etc.). Exits with guidance if no RPC/harness.
+  Needs an ARCHIVE RPC (Alchemy/Ankr/QuickNode free tier).
 - `scripts/symbolic.sh <file.sol> [Contract]` — runs Halmos then Mythril if installed;
   prints "skipped (not installed)" otherwise. Never blocks the pipeline.
 - Harness templates: `templates/Invariant.t.sol`, `templates/EchidnaProperties.sol`,
-  `echidna.config.yaml`.
+  `echidna.config.yaml`, `templates/ForkEconomic.t.sol` + `templates/ForkAddresses.sol`.
 
 **Output:** `targets/<name>/candidates.json` — ranked, with a `spec` field (SPEC.md |
 absent), an `invariants` list tagged `stated`/`inferred`, a `tooling` block recording

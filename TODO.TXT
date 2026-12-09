@@ -61,7 +61,7 @@ Bottom line ----- TODO
 
 1. Populate the knowledge base (ingest real reports). --------OK
 2. Add coverage gating to the fuzzing pass.--------OK
-3. Add a spec/threat-model intake step.
+3. Add a spec/threat-model intake step. -------- ok
 4. Add triage + a fix-review loop (the triage-agent / report-agent the original design deferred).
 
 

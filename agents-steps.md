@@ -1,14 +1,15 @@
 # Agents — step-by-step sequence
 
-What happens, in order, from the moment a contract is dropped in until a proven finding
-comes out. Two agents run back to back: **detection** finds and ranks, **exploitation**
-proves. Ethereal is used as the running example.
+What happens, in order, from the moment a contract is dropped in until a client-ready
+report comes out. Three agents run back to back: **detection** finds and ranks,
+**exploitation** proves, **report** writes it up. Ethereal is used as the running example.
 
 ```
- contract ─▶ ┌─────────── DETECTION ───────────┐ ─▶ candidates.json ─▶ ┌──── EXPLOITATION ────┐ ─▶ PoC + result
-             │ map · slither · fuzz · symbolic  │                       │ plan · build · run ·  │
-             │ · RAG · reason · rank            │                       │ iterate · confirm     │
-             └──────────────────────────────────┘                       └───────────────────────┘
+ contract ─▶ ┌──────── DETECTION ───────┐ ─▶ candidates.json ─▶ ┌─── EXPLOITATION ───┐ ─▶ results + PoC ─▶ ┌──── REPORT ────┐ ─▶ client report
+             │ map · slither · fuzz ·    │                       │ plan · build · run │                    │ classify ·      │
+             │ fork · symbolic · RAG ·   │                       │ · iterate · confirm│                    │ severity · write│
+             │ reason · rank             │                       └────────────────────┘                    └─────────────────┘
+             └───────────────────────────┘
 ```
 
 ---
@@ -111,6 +112,28 @@ The gate result is recorded in the `tooling.coverage` block and on each candidat
 reader can see exactly what was exercised. **The target is never called clean on survival
 alone — only under a HIGH gate.**
 
+### Step 3c — Fork-economic pass (DeFi targets, when an archive RPC is available)
+Local fuzzing with mocks (Steps 3/3b) **cannot** find flash-loan + oracle attacks: there's
+no real liquidity, no borrowable capital, no manipulable price. So for a protocol that
+prices off an AMM/oracle or holds pooled value, the agent copies
+`templates/ForkEconomic.t.sol` + `templates/ForkAddresses.sol` into `targets/<name>/test/`,
+fills 4 TODOs (TARGET address, PROFIT_TOKEN, `_attackBody`, `obligations`), and runs it on
+a **mainnet fork** — chain and RPC are selectable:
+```
+bash scripts/fuzz_fork.sh targets/<name> --chain ethereum --rpc $ETH_RPC_URL --block <n>
+```
+On the fork the fuzzer gets real attacker powers as fuzzable actions:
+- **flash loan** — borrow up to 90% of a real pool (Balancer, fee-free) as capital,
+- **swap-to-skew** — move a real AMM pool the target prices off of (oracle manipulation),
+- **nextBlock** — a light ordering model for stale-price / multi-tx attacks.
+
+And it asserts **economic invariants**: *no single-tx attacker profit* and *reserves ≥
+obligations*. A break is a pre-evidenced flash-loan/oracle candidate (`needs_fork: true`)
+— capture the sequence for the exploitation-agent.
+> Needs an **archive** RPC (Alchemy/Ankr/QuickNode free tier); addresses resolve from the
+> forked chain id automatically. **No RPC → the pass is "skipped (no RPC)", NOT clean** —
+> logic fuzzing never searched the economic surface, so the agent must not claim it's safe.
+
 ### Step 4 — Symbolic pass (optional)
 `bash scripts/symbolic.sh <file>` runs Halmos / Mythril *if installed* — exhaustive math
 over input ranges, good for exact-value and overflow bugs fuzzing can't guess. Skips
@@ -196,8 +219,41 @@ leaves the runnable PoC in place so anyone can re-verify with one command.
 > *Ethereal C1:* `confirmed` — contract left with 0.9 ETH vs 1.0 ETH owed; victim redeem
 > reverts. Re-run: `forge test --match-path targets/ethereal/test/C1.t.sol -vvvv`.
 
-**→ Handoff:** the confirmed PoC + result feed the human-written audit report
-(`completed-audits/`).
+**→ Handoff:** the confirmed PoC + result feed **Agent 3**.
+
+---
+
+## AGENT 3 — report-agent
+
+Goal: turn the confirmed results into the **client deliverable** — a professional report
+in the style of top audit firms. It writes; it does not re-audit or invent findings.
+
+### Step 1 — Gather & reconcile
+Loads `candidates.json` + every `results/<Cid>.json` + the PoCs + `SPEC.md` + source.
+A finding is **Confirmed** only if its result `status` is `confirmed` *and* a PoC exists;
+`refuted` is dropped (or noted as investigated-not-exploitable); `inconclusive` / no-result
+is reported honestly as **Unconfirmed** — never dressed up as proven.
+
+### Step 2 — Classify severity
+Assigns each finding **Impact × Likelihood** and reads severity off the matrix
+(Critical/High/Medium/Low/Informational), weighted by the SPEC trust model — a bug a fresh
+wallet triggers outranks one only a trusted role can. States the reasoning, not just the label.
+
+### Step 3 — Establish scope
+Pins the audited commit (`git rev-parse HEAD`), lists the files and the toolchain actually
+run (from the `tooling` block), and records honest limits (LOW coverage, fork-economic
+skipped, etc.) in Scope & Methodology.
+
+### Step 4 — Write & verify
+Writes the **technical report** `completed-audits/<YYYY-MM-DD>-<name>.md` (exec summary +
+findings-at-a-glance, scope/methodology, detailed findings worst-first, remediation table,
+reproduction appendix) and the plain-language **client summary**
+`completed-audits/audit-<name>.md`. Re-runs each confirmed PoC to check it still passes
+before handing off.
+> *Ethereal:* C1 (High, ✅ Confirmed) with the passing PoC + measured 0.9 vs 1.0 ETH loss;
+> C2–C4 as secondary findings; see `completed-audits/2026-11-27-ethereal.md`.
+
+**→ Deliverable:** two files under `completed-audits/` — the engagement's output.
 
 ---
 
@@ -210,6 +266,7 @@ leaves the runnable PoC in place so anyone can re-verify with one command.
 | 2 | detection | Slither (static) | raw leads |
 | 3 | detection | **Fuzz** (Foundry + Echidna) | broken/surviving properties + counterexamples |
 | 3b | detection | **Coverage gate** (forge coverage) | HIGH → trust survivors; LOW / `FNDA:0` → inconclusive |
+| 3c | detection | **Fork-economic fuzz** (mainnet fork, DeFi) | flash-loan + oracle-skew attacks found with real liquidity |
 | 4 | detection | Symbolic (optional) | precise-bug leads |
 | 5 | detection | RAG | matches to ~930 real DeFiHackLabs incidents + runnable PoCs |
 | 6 | detection | Reason + rank | ordered candidates with attack steps |
@@ -218,6 +275,9 @@ leaves the runnable PoC in place so anyone can re-verify with one command.
 | 9 | exploitation | Scaffold + write attack | a PoC test asserting the break |
 | 10 | exploitation | Run + iterate | PASS (confirmed) or give up (refuted) |
 | 11 | exploitation | Record | `results/<Cid>.json` + runnable PoC |
+| 12 | report | Gather + reconcile | confirmed vs unconfirmed finding set |
+| 13 | report | Classify severity | Impact × Likelihood per finding |
+| 14 | report | Write + verify | technical report + client summary in `completed-audits/` |
 
 **Everything runs in a sandbox** (local chain or a throwaway mainnet fork) — never against
 the live contract. The proof is produced without touching real funds.
