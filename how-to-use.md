@@ -5,6 +5,43 @@ to reuse the agents in other repos (via git / as a plugin).
 
 ---
 
+## 🚀 Fresh-machine checklist
+
+`git clone` alone is **not** enough — it brings the agents, scripts and the committed
+knowledge-base corpus, but the submodule contents, the search index, and the toolchain
+live outside the repo. On a new computer:
+
+```bash
+# 1. clone WITH submodules (forge-std, OpenZeppelin v5.0.2, DeFiHackLabs)
+git clone --recursive <your-repo-url> && cd <repo>
+#   forgot --recursive?  git submodule update --init --depth 1
+
+# 2. build the data layer: submodules + regenerate corpus + build the RAG index
+bash scripts/setup.sh
+
+# 3. install the toolchain the agents call (NOT in the repo):
+#    Foundry:  curl -L https://foundry.paradigm.xyz | bash && foundryup   # forge + anvil
+#    Slither:  pipx install slither-analyzer
+#    Echidna:  https://github.com/crytic/echidna  (binary)
+#    Python3   (+ pip install numpy only for vector RAG)
+#    optional: pipx install mythril ; pip install halmos
+
+# 4. only for fork / economic / exploitation runs (keep the key secret, never commit):
+export ETH_RPC_URL="https://eth-mainnet.g.alchemy.com/v2/<key>"
+```
+Then open Claude Code from inside the repo and run `/agents` — you should see
+`detection-agent`, `exploitation-agent`, `report-agent`.
+
+| Works after bare `clone` | Needs step 2–3 |
+|---|---|
+| Agents load, corpus present | RAG search (rebuild `.index.json`), Slither/fuzz/coverage/symbolic, fork + exploitation PoCs |
+
+Gotchas: the `.index.json` is gitignored → `setup.sh` rebuilds it (no hack re-download);
+don't bump OpenZeppelin (the v5.0.2 pin exists so old `forge` doesn't choke on
+`evm_version = osaka`); no RPC = static + local fuzzing still work, fork work doesn't.
+
+---
+
 ## 1. Do I need a `.claude` section?
 
 Yes — but it's already here. Claude Code auto-discovers agents from `.claude/agents/`
