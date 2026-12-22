@@ -54,6 +54,7 @@ forge --version && slither --version && echidna --version && python3 --version
 ```
 
 Optional extras (the pipeline degrades gracefully without them):
+
 - `pip install halmos` / `pipx install mythril` — enables the symbolic pass.
 - An **archive** RPC (Alchemy/Ankr/QuickNode free tier) — enables fork + fork-economic +
   exploitation fork runs. Set it once:

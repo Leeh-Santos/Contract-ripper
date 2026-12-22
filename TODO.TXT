@@ -74,3 +74,65 @@ AGENTS BUILD, IF NECESSARY>
 1. triage-agent — dedup candidates, assign impact×likelihood severity. Different objective from detection. Worth it as volume grows.
 2. report-agent — turn confirmed results into the client report. Different objective again.
 3. ensemble detection — 2–3 detectors with different lenses (access-control / arithmetic / oracle), merged. This is the one that genuinely lifts recall (like multiple auditors in a Code4rena contest), at linear token cost. Pay-for-quality on high-value targets only.
+
+
+Security issues ERC-20 alone doesn't have  ERC4626
+
+Inflation attack: the first depositor mints 1 wei of shares, then donates assets directly to the vault. The next depositor's shares can round down to zero. Mitigate with virtual shares and a decimals offset (OpenZeppelin's approach), dead shares or a seeded initial deposit.
+Donation manipulation: if totalAssets() reads balanceOf(address(this)), anyone can move the rate. Internal accounting avoids this, and it matters most when the share is used as collateral.
+Slippage: the core functions have no minimum-output parameter, so EOAs should go through a router that checks one.
+Unusual assets: fee-on-transfer and rebasing tokens break naive accounting.
+Third-party withdrawals: when msg.sender != owner, withdraw and redeem must spend the share allowance.
+
+STABLE COIN THAT PAYS YIELD
+
+The most common design keeps the stablecoin and the yield separate. Users hold a plain stable token, 
+and anyone who wants yield deposits it into an ERC-4626 vault whose shares grow in value over time.
+
+sTEPS FOR IELD stablecoin>
+1. The core pieces
+
+a) The stablecoin (e.g. USDx). A plain ERC-20 with mint/burn restricted to the protocol. It doesn't pay yield itself, which keeps it simple and easy for other protocols to integrate. How it's backed is your main design decision:
+
+Overcollateralized crypto (CDP): users lock ETH or similar and mint against it, with liquidations when collateral falls in value. This is the MakerDAO/Liquity model.
+Fiat/RWA-backed: reserves are held in T-bills or tokenized treasury funds. It's simple on-chain but needs an off-chain issuer and custody.
+Delta-neutral (synthetic dollar): long spot crypto plus short perps, with yield coming from funding rates. This is the Ethena model, and it carries funding-rate risk and exchange risk.
+
+b) A peg mechanism. Something has to pull the price back to $1:
+
+a PSM (peg stability module), which swaps USDC ↔ USDx 1:1
+a redemption path, which lets holders redeem for collateral at $1
+
+c) A yield source. The protocol puts reserves or collateral to work: tokenized treasuries, lending markets, stability fees from borrowers, or funding rates.
+
+d) The savings vault (sUSDx, ERC-4626). Users deposit USDx and receive shares. When yield comes in, the protocol sends USDx to the vault, so each share is redeemable for more USDx. This is how sDAI/sUSDS and sUSDe work.
+
+2. The bugs to design around
+
+These are also what interviewers will ask about:
+
+Yield front-running. If yield lands in one transaction, an attacker can deposit just before it and withdraw just after. The fix is to vest rewards linearly over a period (e.g. 8 hours) instead of crediting them all at once.
+The inflation/first-depositor attack on the 4626 vault. Use virtual shares/offsets (OpenZeppelin's 4626 has this built in) or seed the vault at deploy.
+Rounding direction. Always round in the vault's favour.
+Oracle risk. Use Chainlink with staleness checks for collateral pricing, and never use spot AMM prices.
+Depeg and liquidation edge cases. Think through bad debt, paused oracles, and a run on the PSM.
+Access control. Mint, rewards distribution and pause should each be a separate role.
+3. The regulatory catch (important since you're in Portugal)
+
+Paying yield directly on the stablecoin is restricted on both sides of the Atlantic.
+
+EU: MiCA Articles 45(1) and 50 prohibit any interest, discount, or benefit tied to the duration of holding a stablecoin, whether granted by the issuer or by the crypto-asset service providers distributing it. As a result, major platforms have already disabled stablecoin reward programs for EU users. xmoney law.ox.ac.uk
+US: the GENIUS Act prohibits permitted issuers from paying interest, yield, dividends, or other returns to holders based solely on holding a payment stablecoin. The OCC's final rule retained the ban on issuers paying yield directly to stablecoin holders but removed a proposed presumption that would have treated certain third-party rewards arrangements as prohibited. law.ox.ac.uk americanbanker
+In Europe, the policy direction is that the "yield" function should live in investment vehicles that consumers already recognize as risk-bearing. In practice, the yield-bearing product can end up regulated as a fund or security rather than as a stablecoin. pymnts
+
+The separate-vault design above is the cleanest architecture, but it doesn't make you legally compliant by default. I'm not a lawyer. Treat this as a portfolio or testnet project, and get legal advice before launching anything public with real users.
+
+4. A good portfolio scope
+A USDx ERC-20 with role-based mint/burn
+A PSM with mock USDC (1:1 swaps, fee and cap)
+Reserves deployed to a mock yield source (or an Aave fork on testnet)
+An sUSDx ERC-4626 vault with linear reward vesting
+Foundry invariant tests, e.g. "total USDx ≤ reserves", "share price never decreases", "no one profits from deposit → distribute → withdraw"
+A README with a threat model covering each attack in section 2 and how you handled it
+
+That's a project a DeFi team will recognize as real work. It also ties together everything we discussed: stablecoins, ERC-4626 and security thinking.
