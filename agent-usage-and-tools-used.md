@@ -1,6 +1,6 @@
 # Agents — what they do and the tools they use
 
-A plain description of the two audit agents, the exact tools each uses, and how work
+A plain description of the three audit agents, the exact tools each uses, and how work
 flows between them. Reflects what is **actually built and verified** today.
 
 ---
@@ -8,11 +8,12 @@ flows between them. Reflects what is **actually built and verified** today.
 ## The pipeline in one line
 
 **detection-agent** finds and ranks suspected bugs using four independent techniques →
-**exploitation-agent** takes one and proves it with a runnable test.
+**exploitation-agent** takes one and proves it with a runnable test →
+**report-agent** turns the confirmed results into a professional client report.
 
 ```
-SPEC.md ─▶  DETECTION  ─▶  candidates.json  ─▶  EXPLOITATION  ─▶  PoC test + result
-contract   spec + static + fuzz(+fork) + symbolic + RAG   (prove one)  (PASS = confirmed)
+SPEC.md ─▶  DETECTION  ─▶  candidates.json  ─▶  EXPLOITATION  ─▶  PoC test + result  ─▶  REPORT  ─▶  two .md deliverables
+contract   spec + static + fuzz(+fork) + symbolic + RAG   (prove one)  (PASS = confirmed)   (write up)   under completed-audits/
              ↓ triangulate ↓
           a bug the FUZZER or SYMBOLIC engine already broke
           is promoted to the top, "pre-proven", with a counterexample attached
@@ -127,6 +128,54 @@ it passes, the bug is real; if the contract were patched, the same test would fa
 
 ---
 
+## 3. report-agent
+
+**Job:** turn the **confirmed** results into the deliverable a paying client receives — a
+report indistinguishable in quality from one by a top firm (Trail of Bits, OpenZeppelin,
+Spearbit, ConsenSys Diligence). It **writes**; it does not re-audit and never invents
+findings.
+
+**What it does (in order):**
+1. **Gather & reconcile** — loads `candidates.json` + every `results/*.json` and builds the
+   finding set. A finding is **Confirmed** *only* if its result `status` is `confirmed` and
+   a PoC file exists; `refuted` → dropped/"investigated, not exploitable"; `inconclusive`
+   and candidates with no result → reported honestly as **Unconfirmed**, never as proven.
+2. **Classify severity** — assigns Impact × Likelihood and reads severity off the standard
+   matrix (Immunefi / C4 style), stating *both* axes, weighted by the SPEC trust model and
+   `invariant_provenance` (stated > inferred).
+3. **Establish scope** — pins the exact commit (`git rev-parse HEAD`) and files audited,
+   and lists the toolchain actually run (from the `tooling` block), including honest gaps
+   (coverage LOW, fork-economic skipped).
+4. **Write two files** — a technical report `completed-audits/<YYYY-MM-DD>-<name>.md`
+   (disclaimer, executive summary + findings-at-a-glance table, scope & methodology,
+   detailed findings worst-first with severity rationale / location / attack path / PoC /
+   impact / recommendation, remediation summary, reproduction appendix) and a plain-language
+   client summary `completed-audits/audit-<name>.md`.
+5. **Verify before hand-off** — re-runs each confirmed PoC; if one no longer passes, the
+   finding is NOT called confirmed and the discrepancy is flagged.
+
+### Tools it uses
+
+| Tool | Command | Role |
+|------|---------|------|
+| Read / Grep / Glob | — | Gather candidates, results, PoCs, SPEC.md, source |
+| Foundry `forge` | `forge test --match-path <poc> -vvvv` | Re-run each confirmed PoC to verify it still passes |
+| Git | `git rev-parse HEAD` / `git log -1 --format=%h` | Pin the exact commit/scope audited |
+| `date +%F` | — | Date the report |
+| Write / Edit | — | Emit the two `completed-audits/` deliverables |
+| The model itself | — | Severity reasoning, write-up, reconciliation |
+
+**The key discipline:** *never present an unproven finding as confirmed.* "Confirmed"
+requires a passing PoC; everything else is explicitly **Unconfirmed** / **Theoretical**
+with its evidence and open questions stated. Gaps (low coverage, skipped passes) are
+reported in Scope & Methodology — a clean report that hid an un-searched surface is a lie
+by omission.
+
+**Output:** exactly two files under `completed-audits/` — `<YYYY-MM-DD>-<name>.md`
+(technical, for engineers) and `audit-<name>.md` (plain-language, for decision-makers).
+
+---
+
 ## RAG retrieval — vector or BM25 (automatic)
 
 `search_kb.py` prefers **semantic vector search** and falls back to keyword **BM25** when
@@ -159,6 +208,10 @@ backend (no network) or stay on BM25.
 3. **Exploitation** took C1 (`needs_fork = false`), deployed Ethereal + a 1:1 mock
    wstETH, and wrote `targets/ethereal/test/C1.t.sol` asserting the solvency break — it
    **passes**: contract left with 0.9 ETH vs 1.0 owed, victim `redeem()` reverts.
+4. **Report** reconciled the result (C1 = confirmed, PoC passing), classified it
+   High (Impact High × Likelihood Medium), pinned the commit, and wrote the two
+   deliverables — `completed-audits/2026-11-27-ethereal.md` (technical) and
+   `completed-audits/audit-ethereal.md` (client summary).
 
 Run them yourself:
 ```bash
@@ -187,4 +240,6 @@ bash scripts/fuzz.sh targets/ethereal                                     # inte
 The agents are small `.md` reasoning files; the **data** (DeFiHackLabs PoCs + the audit
 knowledge base) is what grows. Adding findings or incidents makes the agents smarter
 without changing the agents themselves — they only ever call `search_kb.py`, `fuzz.sh`,
-`symbolic.sh`, and read the submodule.
+`fuzz_fork.sh`, `coverage_gate.py`, `symbolic.sh`, and read the submodule. The
+report-agent adds no new data layer — it consumes what detection + exploitation produced
+and writes the deliverable.
