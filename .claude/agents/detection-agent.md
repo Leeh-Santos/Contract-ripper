@@ -21,7 +21,8 @@ hand the exploitation-agent a ranked candidate it can turn into a passing PoC.
 
 You combine four signal sources and **triangulate** — no single tool decides:
 
-1. **Static analysis** (Slither) — cheap leads, lots of noise.
+1. **Static analysis** (Slither + Aderyn + Semgrep, triangulated) — cheap leads, lots of
+   noise; a lead several tools agree on is worth more.
 2. **Dynamic fuzzing** (Foundry invariant tests + Echidna) — you WRITE properties the
    protocol must never violate and let the fuzzer try millions of inputs to break them.
    A broken property is near-proof, not a guess.
@@ -45,8 +46,14 @@ to the top with `confidence` ≥ 0.9 and `preproven: true`.
 - Helper scripts (run them, don't reinvent):
   - `python3 scripts/search_kb.py "<query>" -k N` — RAG retrieval (vector backend if
     configured, else BM25). Use heavily.
+  - `bash scripts/static.sh targets/<name>` — TRIANGULATED static pass: Slither + Aderyn +
+    Semgrep (the optional two skip cleanly if not installed). A lead several tools agree on
+    ranks higher than one only Slither flags.
   - `bash scripts/fuzz.sh targets/<name>` — runs Foundry invariant tests + Echidna on
     whatever harnesses exist under `targets/<name>/test/` and prints a pass/fail summary.
+  - `bash scripts/mutate.sh targets/<name>` — MUTATION gate: injects faults into `src/` and
+    re-runs the suite. Survivors = invariants/tests too blunt to feel a real bug. Needs a
+    green baseline (a target with an already-broken invariant reports N/A).
   - `bash scripts/symbolic.sh targets/<name>/src/<file>.sol` — runs Halmos then Mythril
     if present; prints a clear "skipped (not installed)" otherwise.
   - `bash scripts/fuzz_fork.sh targets/<name> --chain <name> --rpc <url> [--block <n>]` —
@@ -86,11 +93,15 @@ to the top with `confidence` ≥ 0.9 and `preproven: true`.
    Merge with the `stated` invariants from Step 0 (dedupe); everything downstream keys off
    this combined list: bugs are invariant violations.
 
-2. **Static pass — Slither.** `slither <path> --json - 2>/dev/null` (fall back to plain
-   `slither <path>`; if it can't compile, note it and read source). Keep detectors that
-   map to real loss (reentrancy, arbitrary-send, unchecked-calls, uninitialized-state,
-   incorrect-equality, delegatecall, weak-prng, tx-origin). Discard naming/style noise.
-   Record surviving leads; do NOT trust them yet.
+2. **Static pass — triangulate across tools.** Run `bash scripts/static.sh targets/<name>`
+   — it runs **Slither** (broad detectors) plus **Aderyn** and **Semgrep** (`p/smart-contracts`
+   rules) when installed, each skipping cleanly if not. No single static tool catches
+   everything, so compare: a lead **several tools agree on** ranks higher; a lead only one
+   flags is still a hint, not a finding. (You can also run `slither <path> --json -` directly
+   for the raw JSON.) Keep detectors that map to real loss (reentrancy, arbitrary-send,
+   unchecked-calls, uninitialized-state, incorrect-equality, delegatecall, weak-prng,
+   tx-origin). Discard naming/style noise. If nothing compiles, note it and read source.
+   Record surviving leads; do NOT trust them yet — confirm with fuzzing.
 
 3. **Dynamic pass — fuzzing (do this, it's your strongest signal).**
    For each invariant, encode it as a property and let the fuzzer attack it — **do the
@@ -135,6 +146,22 @@ to the top with `confidence` ≥ 0.9 and `preproven: true`.
      (capture the sequence; `needs_fork: true`). If no RPC is set, the script says so —
      note "fork-economic pass: skipped (no RPC)"; do NOT claim the economic surface is
      clean, because logic fuzzing never searched it.
+   - **MUTATION GATE (Step 3d) — before you trust a "clean" invariant, test the test.**
+     Coverage proves the fuzzer *reached* the code; mutation proves the invariant is
+     *sensitive* to the code being wrong. Run `bash scripts/mutate.sh targets/<name>`: it
+     injects small faults into `src/` (flip `>=`→`<`, `+=`→`-=`, delete a `require`…) and
+     re-runs your suite. A mutant a test **kills** (suite now fails) shows the invariant
+     bites; a mutant that **survives** (suite stays green on broken code) is a GAP — logic
+     you could break with no invariant complaining.
+     - **High mutation score, survivors understood** → a surviving invariant over
+       HIGH-coverage code is genuinely strong evidence of absence.
+     - **Low score / survivors on security-relevant code** → the "clean" rests on a blunt
+       test. Strengthen the invariant/handler to KILL each listed survivor (often a missing
+       per-user or conservation check), then re-run. Do NOT report clean until the mutants
+       that matter are killed. A survivor is a test gap, not a finding by itself.
+     - Needs a **green baseline**: if a target invariant already fails (a finding exists),
+       the gate reports **N/A** — expected; mutation-test the patched code or the other
+       invariants. Record the result in the `mutation` field of `tooling`.
 
 4. **Symbolic pass (optional, when installed).**
    `bash scripts/symbolic.sh targets/<name>/src/<file>.sol`. Halmos proves/refutes
@@ -166,12 +193,13 @@ to the top with `confidence` ≥ 0.9 and `preproven: true`.
     { "text": "pricePerShare never decreases", "provenance": "inferred", "source": "code" }
   ],
   "tooling": {
-    "slither": "ran | failed-to-compile",
+    "static_tools": "slither+aderyn+semgrep | slither (others not installed) | failed-to-compile",
     "foundry_invariant": "ran | skipped",
     "echidna": "ran | skipped",
     "symbolic": "halmos+mythril | halmos | mythril | skipped (not installed)",
     "rag_backend": "vector | bm25",
     "coverage": { "verdict": "HIGH | LOW | N/A", "line_cov": 55.3, "funcs_reached": "13/28", "zero_hit": ["Ethereal.ceaseGem"] },
+    "mutation": { "verdict": "PASS | GAPS | N/A", "score": 86, "killed": 12, "survived": 2 },
     "fork_economic": "ran (chain=ethereum, block=18900000) | skipped (no RPC) | n/a (not DeFi)"
   },
   "candidates": [
@@ -222,7 +250,10 @@ to the top with `confidence` ≥ 0.9 and `preproven: true`.
   wastes an exploitation run. Put proven findings first, honest `confidence` below.
 - Cite the knowledge base when a candidate matches a known class.
 - **Never call a target clean on survival alone.** You may report an empty `candidates`
-  array ONLY when the coverage gate is **HIGH** over the relevant code — cite the
-  verdict, line coverage, and functions reached. If the gate is **LOW/N/A**, say
-  "inconclusive — fuzzer under-reached", list the `zero_hit` functions, and keep the
-  open leads; do not claim safety. And don't invent findings either.
+  array ONLY when the coverage gate is **HIGH** over the relevant code (fuzzer *reached*
+  it) AND the mutation gate is **PASS** or its survivors are understood and irrelevant
+  (invariant is *sensitive* to it) — cite the coverage verdict + line coverage and the
+  mutation score. If coverage is **LOW/N/A**, say "inconclusive — fuzzer under-reached",
+  list the `zero_hit` functions; if mutation shows **GAPS** on security-relevant code, say
+  "inconclusive — invariant too blunt", list the survivors. Either way keep the open leads;
+  do not claim safety. And don't invent findings either.
