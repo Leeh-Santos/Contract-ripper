@@ -27,6 +27,16 @@ MARKETING>
 - Two-layer design (reasoning vs. growing data) — architecturally correct.
 
 
+The important part: it reasons across contracts
+
+This is what matters for a real web3 project, where the bug usually lives in the interaction between contracts, not inside one. The agent explicitly:
+
+- "Maps the target" — step 1 identifies entry points, trust boundaries, and builds the call graph across all the contracts.
+- Models cross-contract flows — a Vault calling an Oracle calling a PriceFeed, a Router → Pool → Token. The whole point of the invariant fuzzing is to fire sequences of calls that span multiple contracts and watch a system-wide property break.
+- The corpus even tags "cross-contract reentrancy" and "read-only reentrancy" as classes — bugs that only exist because of multi-contract composition.
+
+So a protocol like a lending market (Comptroller + cTokens + Oracle + InterestRateModel) is analyzed as one system, and the strongest findings are exactly the ones that emerge from how those pieces interact.
+
 
 
 to get better>
